@@ -181,14 +181,10 @@ function ApprovalForm({
             onClick={async () => {
               if (change === undefined) return;
               setSaving(true);
-              try {
-                await update({
-                  environmentId,
-                  input: { patch: { commandApprovalReview: change } },
-                });
-              } finally {
-                setSaving(false);
-              }
+              await update({
+                environmentId,
+                input: { patch: { commandApprovalReview: change } },
+              }).finally(() => setSaving(false));
             }}
           >
             {m(approvalCopy.save)}

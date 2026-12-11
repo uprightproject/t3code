@@ -57,14 +57,10 @@ export function ModelRoutingSettings() {
           }
           onSave={async (modelRouting) => {
             setSaving(true);
-            try {
-              await update({
-                environmentId: target.environmentId,
-                input: { patch: { modelRouting } },
-              });
-            } finally {
-              setSaving(false);
-            }
+            await update({
+              environmentId: target.environmentId,
+              input: { patch: { modelRouting } },
+            }).finally(() => setSaving(false));
           }}
         />
       ) : (
