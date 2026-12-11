@@ -6726,7 +6726,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "runtime_request.updated",
               driver: CODEX_PROVIDER,
               threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
+              runtimeRequest: {
+                ...artifacts.request,
+                ...(payload.command?.trim() &&
+                payload.kind !== "writeStdin" &&
+                payload.networkApprovalContext == null &&
+                !payload.proposedNetworkPolicyAmendments?.length
+                  ? ProviderAdapter.commandApprovalReviewFields(context.input.runtimePolicy, {
+                      command: payload.command,
+                      cwd: payload.cwd,
+                      environmentId: payload.environmentId,
+                    })
+                  : {}),
+              },
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
@@ -7042,7 +7054,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "runtime_request.updated",
               driver: CODEX_PROVIDER,
               threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
+              runtimeRequest: {
+                ...artifacts.request,
+                ...ProviderAdapter.commandApprovalReviewFields(context.input.runtimePolicy, {
+                  argv: payload.command,
+                  cwd: payload.cwd,
+                }),
+              },
             });
 
             const resolved = yield* Deferred.await(decision).pipe(

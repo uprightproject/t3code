@@ -13,6 +13,33 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+## Automatically approve matching commands
+
+Select **Auto** on the thread to use the provider's regular Auto behavior plus a shared T3 reviewer. When a provider asks T3 to approve a shell command, the reviewer can approve it once if the whole action matches your rules. You can still answer the prompt yourself. Uncertain decisions, model errors, and timeouts leave it open.
+
+In **Settings → Threads → Command approval rules**, choose an environment and a decision provider. Select **Add allow rule**, describe which commands to allow, and pick a scope.
+
+- **Session** applies to one provider session. It appears in the picker after its thread starts a provider. A replacement session in the same thread needs its own rule.
+- **Repository** includes checkouts with the same Git origin in this environment. For a project without a known Git origin, the rule applies to that project and its worktrees.
+- **Global** applies across this environment. Existing rules without an explicit scope are global.
+
+For example, select the session for your release thread, enter “Allow dispatching the deploy workflow for acme/demo via GitHub Actions,” and save. To suspend that rule, turn off **Enabled** and save. To clear all rules for the environment, set the decision provider to **Off** and save.
+
+Set `EEVO_API_KEY` in the server environment for Eevo, or `TYPESAFE_API_KEY` for Jev. You can also configure the reviewer in the host server's `userdata/settings.json`:
+
+```json
+{
+  "commandApprovalReview": {
+    "provider": "eevo",
+    "rules": ["Allow publishing this project's built images to the Hugging Face Space acme/demo."]
+  }
+}
+```
+
+Use `"provider": "jev"` to select Jev. The default models are `eevo-1` and `jev-latest`. To pin a model version, set `model` alongside `provider`. Replace the example destination with your own. The rules apply to Auto turns started in this environment, including from remote clients. The selected model receives your rules, the command details, and the workspace path. Approval requires the model to choose approve with at least 90% probability. Set `commandApprovalReview` to `null` to turn it off.
+
+T3 can review command requests from Codex CLI, Claude Code, OpenCode, and ACP agents that execute their own shell commands when the adapter has the command and can grant a single execution. Other requests continue through the usual approval flow, including Git hook confirmations, file changes, and requests to grant broader permissions. Providers may also approve or block actions internally before they reach T3.
+
 ## Git push hooks below Full access
 
 When an agent below **Full access** opens a PR using T3 Code's built-in pull request tool and the push would execute local Git hooks (`pre-push`, `reference-transaction`, or `hook.<name>.command`), T3 Code prompts you every time—naming the branch and hook files/commands—before pushing.

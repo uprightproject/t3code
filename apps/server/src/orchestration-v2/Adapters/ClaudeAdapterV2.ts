@@ -14335,7 +14335,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               emitProviderEvent({
                 type: "runtime_request.updated",
                 driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
+                runtimeRequest: {
+                  ...artifacts.request,
+                  ...(toolName === "Bash" &&
+                  typeof command === "string" &&
+                  command.trim() &&
+                  activePermissionMode === "auto" &&
+                  callbackOptions.matchedAskRule === undefined
+                    ? ProviderAdapter.commandApprovalReviewFields(
+                        context.input.runtimePolicy,
+                        nativeToolInput,
+                      )
+                    : {}),
+                },
               }),
               emitProviderEvent({
                 type: "turn_item.updated",

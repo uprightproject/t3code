@@ -404,6 +404,8 @@ export function applyServerSettingsPatch(
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
+    modelRouting,
+    commandApprovalReview,
     secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
@@ -622,6 +624,8 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
+    ...(modelRouting !== undefined ? { modelRouting } : {}),
+    ...(commandApprovalReview !== undefined ? { commandApprovalReview } : {}),
     ...(textGeneratorsPatch !== undefined
       ? { textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch) }
       : {}),

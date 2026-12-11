@@ -1,3 +1,13 @@
+import { Button } from "../../ui/Button.tsx";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { selectThreadModel } from "../../state/threads.ts";
+import {
+  createRoutingRequest,
+  routingAttributeRows,
+  routingPicks,
+  modelKey,
+  routingCopy,
+} from "@t3tools/client-runtime/model-routing";
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -50,7 +60,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMemo, useSyncExternalStore, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -434,6 +444,7 @@ export function Composer(props: {
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
+  readonly isNewChat?: boolean;
   readonly accessory?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
@@ -476,6 +487,12 @@ export function Composer(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
+  const routing = useMemo(() => createRoutingRequest(composerKey), [composerKey]);
+  const routingPhase = useSyncExternalStore(routing.subscribe, routing.read);
+  const routingPreview = routing.preview();
+  const [expandedRouting, setExpandedRouting] = useState<typeof routingPreview | null>(null);
+  useEffect(() => () => routing.reset(), [routing]);
+
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
@@ -497,6 +514,8 @@ export function Composer(props: {
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
   const picks = useThreadPicks(props.threadRef);
+  const routingModelKey = JSON.stringify([picks.selection?.instanceId, picks.selection?.model]);
+  useEffect(() => routing.setSelectedModel(routingModelKey), [routing, routingModelKey]);
   const { cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = new Map(
@@ -709,6 +728,47 @@ export function Composer(props: {
     setError(null);
     const sending = attachments;
     const text = trimMessageText(draftRef.current);
+    if (
+      props.isNewChat &&
+      canOperate &&
+      picks.config?.settings?.modelRouting &&
+      routing.read() !== "manual"
+    ) {
+      const initial = draftRef.current;
+      const fail = (reason: string) => setError(reason);
+      if (!initial.trim()) {
+        fail(m(routingCopy.enterPrompt));
+        return;
+      }
+      void routing.request(async (signal) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.suggestModel,
+          {
+            environmentId,
+            input: { prompt: initial, ...(picks.projectId ? { projectId: picks.projectId } : {}) },
+          },
+          { signal },
+        );
+        if (signal.aborted || draftRef.current !== initial) return;
+        if (result._tag !== "Success") {
+          fail(m(routingCopy.failed));
+          return;
+        }
+        if (result.value.status === "unavailable") {
+          fail(result.value.reason);
+          return;
+        }
+        const choice = result.value.selection;
+        if (isModelSelectionUnavailable(picks.config, choice, picks.projectId)) {
+          fail(m(routingCopy.failed));
+          return;
+        }
+        selectThreadModel(props.threadRef, choice);
+        routing.accept(initial, choice, result.value.attributes, result.value.alternatives);
+      });
+      return;
+    }
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1134,6 +1194,60 @@ export function Composer(props: {
         onEdit={menuEdit}
       />
       {props.accessory}
+      {routingPreview && routingPreview.prompt === draft && (
+        <View layout={{ gap: 2, paddingLeft: 8 }}>
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+            {routingPicks(routingPreview, picks.config?.providers ?? []).map(
+              ({ selection, label }, index) => {
+                const selected =
+                  selection.instanceId === picks.selection?.instanceId &&
+                  selection.model === picks.selection?.model;
+                return (
+                  <Button
+                    key={modelKey(selection)}
+                    compact
+                    label={
+                      (index === 0 ? m(routingCopy.recommended) + " · " : "") +
+                      (selected ? "✓ " : "") +
+                      label
+                    }
+                    tone={selected ? "primary" : "secondary"}
+                    disabled={isModelSelectionUnavailable(picks.config, selection, picks.projectId)}
+                    onPress={() => selectThreadModel(props.threadRef, selection)}
+                  />
+                );
+              },
+            )}
+          </View>
+          <Button
+            compact
+            tone="text"
+            label={m(routingCopy.details) + " · " + routingPreview.attributes.category}
+            onPress={() =>
+              setExpandedRouting(expandedRouting === routingPreview ? null : routingPreview)
+            }
+          />
+          {expandedRouting === routingPreview &&
+            routingAttributeRows(routingPreview.attributes).map((row) => (
+              <Text key={row.label} fontSize={12} color={theme.foreground}>
+                {m(row.label)} · {row.value}
+              </Text>
+            ))}
+        </View>
+      )}
+      {props.isNewChat && canOperate && picks.config?.settings?.modelRouting && (
+        <Button
+          label={m(
+            routingPhase === "manual"
+              ? routingCopy.title
+              : routingPhase === "pending"
+                ? routingCopy.pending
+                : routingCopy.armed,
+          )}
+          tone={routingPhase === "manual" ? "secondary" : "primary"}
+          onPress={routing.toggle}
+        />
+      )}
       {queuedEdit === null ? null : (
         <View
           layout={{

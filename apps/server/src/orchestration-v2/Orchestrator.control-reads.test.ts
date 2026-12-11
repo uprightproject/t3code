@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
@@ -38,6 +39,10 @@ import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as CommandApprovalReview from "./CommandApprovalReview.ts";
+import * as DecisionModel from "./DecisionModel.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -165,6 +170,7 @@ it.effect.each(
         updatedAt: now,
       },
     });
+    assert.equal((yield* projections.getThreadShell(threadId))?.activeProviderSessionId, sessionId);
     if (active) {
       yield* projections.apply({
         id: EventId.make("instance-switch:run"),
@@ -409,6 +415,177 @@ it.effect(
           },
         ],
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a shared review approves only the pending command it saw and yields to manual decisions",
+  () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:shared-review");
+      const sessionId = ProviderSessionId.make("session:shared-review");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-review"),
+        threadId,
+        projectId: ProjectId.make("project:review"),
+        title: "Review",
+        modelSelection,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/repo",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* projections.apply({
+        id: EventId.make("session:review"),
+        type: "provider-session.attached",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      const text = "Allow git status";
+      const globalRule = { text, enabled: true, scope: { kind: "global" } } as const;
+      const sessionRule = {
+        text,
+        enabled: true,
+        scope: { kind: "session", threadId, sessionId },
+      } as const;
+      const repoRule = {
+        text,
+        enabled: true,
+        scope: { kind: "repo", repository: "github.com/acme/demo" },
+      } as const;
+      const otherSession = {
+        ...sessionRule,
+        scope: { ...sessionRule.scope, sessionId: ProviderSessionId.make("another") },
+      };
+      const cases = {
+        allow: [text],
+        ask: [text],
+        changed: [text],
+        manual: [text],
+        revoked: [text],
+        session: [sessionRule, { ...otherSession, text: "Other session only" }],
+        "other-session": [otherSession],
+        "other-thread": [
+          { ...sessionRule, scope: { ...sessionRule.scope, threadId: ThreadId.make("another") } },
+        ],
+        repo: [repoRule],
+        "other-repo": [
+          { ...repoRule, scope: { kind: "repo", repository: "github.com/acme/other" } },
+        ],
+        local: [
+          { ...repoRule, scope: { kind: "repo", projectId: ProjectId.make("project:review") } },
+        ],
+        disabled: [{ ...globalRule, enabled: false }],
+        suspend: [sessionRule],
+      } as const;
+      for (const [outcome, rules] of Object.entries(cases)) {
+        const requestId = RuntimeRequestId.make(outcome);
+        const event = {
+          id: EventId.make("event:" + outcome),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId: NodeId.make("node:" + outcome),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            reviewableCommand: '{"command":"git status"}',
+            responseCapability: { type: "live", providerSessionId: sessionId },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        } as const;
+        yield* projections.apply(event);
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.provide(
+            ServerSettings.layerTest({
+              commandApprovalReview: { provider: "eevo", rules },
+            }),
+          ),
+        );
+        yield* CommandApprovalReview.review(event).pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, settings),
+          Effect.provide(ProjectStore.layer),
+          Effect.provideService(RepositoryIdentityResolver, {
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/demo",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "https://github.com/acme/demo",
+                },
+              }),
+          }),
+          Effect.provide(
+            Layer.mock(DecisionModel.DecisionModel)({
+              reviewCommand: (policy) =>
+                Effect.gen(function* () {
+                  assert.deepEqual(policy.rules, [
+                    outcome === "repo"
+                      ? "Only for repository github.com/acme/demo: Allow git status"
+                      : outcome === "local"
+                        ? "Only for the repository in the current workspace: Allow git status"
+                        : text,
+                  ]);
+                  if (outcome === "suspend")
+                    yield* settings.updateSettings({
+                      commandApprovalReview: {
+                        provider: "eevo",
+                        rules: [{ ...sessionRule, enabled: false }],
+                      },
+                    });
+                  if (outcome === "revoked")
+                    yield* settings.updateSettings({ commandApprovalReview: null });
+                  if (outcome === "changed")
+                    yield* projections.apply({
+                      ...event,
+                      payload: { ...event.payload, reviewableCommand: '{"command":"git push"}' },
+                    });
+                  if (outcome === "manual")
+                    yield* engine.dispatch({
+                      type: "runtime-request.respond",
+                      commandId: CommandId.make("manual"),
+                      threadId,
+                      requestId,
+                      decision: "decline",
+                    });
+                  return outcome !== "ask";
+                }).pipe(Effect.orDie),
+            }),
+          ),
+          Effect.ignore,
+        );
+        const saved = yield* projections.getRuntimeRequest(threadId, requestId);
+        const allowed =
+          outcome === "allow" || outcome === "session" || outcome === "repo" || outcome === "local";
+        assert.equal(saved?.status, allowed || outcome === "manual" ? "resolved" : "pending");
+        assert.equal(
+          saved?.decision,
+          allowed ? "accept" : outcome === "manual" ? "decline" : undefined,
+        );
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 

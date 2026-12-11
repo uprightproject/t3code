@@ -1540,6 +1540,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             </View>
           ) : (
             <Composer
+              isNewChat={
+                shell != null && shell.latestRun === null && shell.itemCount === 0 && !shell.runtime
+              }
               threadRef={threadRef}
               bottomInset={insets.bottom}
               workspaceMissing={missingWorkspace !== null}

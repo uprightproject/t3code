@@ -21,6 +21,7 @@ import {
   ForwardCompatibleOptional,
   OmittedWhenNull,
   ProjectId,
+  ProviderSessionId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -1007,6 +1008,103 @@ export const UsageLimitSourceConfig = Schema.Struct({
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 
+export const CommandApprovalRuleScope = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("global") }),
+  Schema.Struct({ kind: Schema.Literal("repo"), repository: TrimmedNonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("repo"), projectId: ProjectId }),
+  Schema.Struct({
+    kind: Schema.Literal("session"),
+    threadId: ThreadId,
+    sessionId: ProviderSessionId,
+  }),
+]);
+export type CommandApprovalRuleScope = typeof CommandApprovalRuleScope.Type;
+const CommandApprovalRule = Schema.Union([
+  TrimmedNonEmptyString,
+  Schema.Struct({
+    text: TrimmedNonEmptyString,
+    scope: CommandApprovalRuleScope,
+    enabled: Schema.Boolean,
+  }),
+]);
+
+export const RoutingAttributes = [
+  "category",
+  "difficulty",
+  "stakes",
+  "needs_tools",
+  "needs_long_context",
+  "personal_data",
+] as const;
+export const DEFAULT_ROUTING_CRITERIA = {
+  categories: [
+    "Coding and debugging",
+    "Writing and editing",
+    "Mathematics and data analysis",
+    "Research and factual questions",
+    "Summarization",
+    "Design and architecture",
+    "Image generation",
+    "Multi-step execution",
+    "General assistance",
+  ],
+  tools: [
+    "File reading and search",
+    "File editing",
+    "Shell and code execution",
+    "Web search and browsing",
+    "Database queries",
+    "External APIs and integrations",
+    "Image generation",
+  ],
+};
+export const DEFAULT_ROUTING_INSTRUCTIONS = {
+  category: "Choose the category that best describes the primary work needed to complete the task.",
+  difficulty: "Estimate the reasoning capability needed to complete this task reliably.",
+  stakes: "Assess the consequences of an incorrect result.",
+  needs_tools:
+    "Estimate whether completing the task requires the specified tool. Consider the work the agent must actually do.",
+  needs_long_context: "Does the task require reasoning over a long document or many files?",
+  personal_data:
+    "Will completing the task involve accessing, collecting, analyzing, modifying, or sharing data about identifiable people? Include data the agent would retrieve while doing the work.",
+} satisfies Record<(typeof RoutingAttributes)[number], string>;
+export const ModelRoutingSettings = Schema.Struct({
+  provider: Schema.Literals(["eevo", "jev"]),
+  model: Schema.optionalKey(TrimmedNonEmptyString),
+  rules: TrimmedNonEmptyString,
+  candidates: Schema.Array(ModelSelection).check(Schema.isMinLength(2), Schema.isMaxLength(64)),
+  categories: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(
+      Schema.isMinLength(2),
+      Schema.isMaxLength(64),
+      Schema.isUnique(),
+    ),
+  ),
+  tools: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(16),
+      Schema.isUnique(),
+    ),
+  ),
+  instructions: Schema.optionalKey(
+    Schema.Struct({
+      category: Schema.optionalKey(TrimmedNonEmptyString),
+      difficulty: Schema.optionalKey(TrimmedNonEmptyString),
+      stakes: Schema.optionalKey(TrimmedNonEmptyString),
+      needs_tools: Schema.optionalKey(TrimmedNonEmptyString),
+      needs_long_context: Schema.optionalKey(TrimmedNonEmptyString),
+      personal_data: Schema.optionalKey(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type ModelRoutingSettings = typeof ModelRoutingSettings.Type;
+const CommandApprovalReview = Schema.Struct({
+  provider: Schema.Literals(["eevo", "jev"]),
+  model: Schema.optionalKey(TrimmedNonEmptyString),
+  rules: Schema.Array(CommandApprovalRule),
+});
+
 export const TextGeneratorKind = Schema.Literals(["openaiCompatible", "anthropic"]);
 export type TextGeneratorKind = typeof TextGeneratorKind.Type;
 
@@ -1689,6 +1787,8 @@ export const ServerSettings = Schema.Struct({
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  modelRouting: Schema.optionalKey(Schema.NullOr(ModelRoutingSettings)),
+  commandApprovalReview: Schema.optionalKey(Schema.NullOr(CommandApprovalReview)),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2333,6 +2433,8 @@ export const ServerSettingsPatch = Schema.Struct({
   usageLimitSources: Schema.optionalKey(
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
   ),
+  modelRouting: Schema.optionalKey(Schema.NullOr(ModelRoutingSettings)),
+  commandApprovalReview: Schema.optionalKey(Schema.NullOr(CommandApprovalReview)),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),
@@ -2390,6 +2492,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "providerInstances" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
+      key === "modelRouting" ||
+      key === "commandApprovalReview" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers"

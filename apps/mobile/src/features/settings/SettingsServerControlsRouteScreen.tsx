@@ -1,11 +1,20 @@
+import { approvalCopy } from "@t3tools/client-runtime/command-approval-settings";
+import { ModelRoutingSettings } from "./ModelRoutingSettings";
+import { CommandApprovalSettings } from "./CommandApprovalSettings";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  requiredScopesForServerSettingsPatch,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -213,6 +222,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
+  const canManageReviewer = useEnvironmentScope(
+    reference?.environment.environmentId ?? null,
+    AuthProvidersManageScope,
+  );
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
@@ -232,7 +245,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        requiredScopesForServerSettingsPatch(patch).every((scope) =>
+          readEnvironmentScope(target.environment.environmentId, scope),
+        ),
       )
     )
       return;
@@ -373,6 +388,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {!projectSelected &&
+                  (targets.length === 1 ? (
+                    <>
+                      <ModelRoutingSettings
+                        environmentId={reference.environment.environmentId}
+                        key={JSON.stringify([targetsKey, reference.settings.modelRouting])}
+                        saved={reference.settings.modelRouting}
+                        disabled={
+                          !canManageReviewer ||
+                          pendingWrites > 0 ||
+                          managed("modelRouting") !== undefined
+                        }
+                        onSave={(modelRouting) => write({ modelRouting })}
+                      />
+                      <CommandApprovalSettings
+                        environmentId={reference.environment.environmentId}
+                        key={JSON.stringify([targetsKey, reference.settings.commandApprovalReview])}
+                        saved={reference.settings.commandApprovalReview}
+                        disabled={
+                          !canManageReviewer ||
+                          pendingWrites > 0 ||
+                          managed("commandApprovalReview") !== undefined
+                        }
+                        onSave={(commandApprovalReview) => write({ commandApprovalReview })}
+                      />
+                    </>
+                  ) : (
+                    <Text>{m(approvalCopy.scope)}</Text>
+                  ))}
                 <SettingsSection
                   title={gt`Response streaming`}
                   footer={managed("responseStreamingMode")}

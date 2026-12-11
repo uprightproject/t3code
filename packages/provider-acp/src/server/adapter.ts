@@ -1880,6 +1880,13 @@ function isAcpPlanModeId(id: string): boolean {
   return name === "plan" || name === "architect";
 }
 
+function hasNativeShellCommand(input: unknown): boolean {
+  const raw = unknownRecord(input);
+  return [raw?.command, raw?.CommandLine].some(
+    (value) => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
 function selectPermissionOptionId(
   request: EffectAcpSchema.RequestPermissionRequest,
   decision: Exclude<ProviderApprovalDecision, "cancel">,
@@ -8178,6 +8185,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          reviewFields: Pick<OrchestrationV2RuntimeRequest, "reviewableCommand">,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -8212,6 +8220,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             providerTurnId: context.providerTurnId,
             nativeRequestRef: nativeItemRef,
             kind: requestKind,
+            ...reviewFields,
             status: "pending",
             responseCapability: {
               type: "live",
@@ -9286,6 +9295,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      // ACP client terminals use turn-wide grants. Only agent-owned commands can be approved once.
+                      clientTerminals === undefined &&
+                        nativeParams.toolCall.kind === "execute" &&
+                        selectPermissionOptionId(answerableParams, "accept") !== undefined &&
+                        hasNativeShellCommand(nativeParams.toolCall.rawInput)
+                        ? ProviderAdapter.commandApprovalReviewFields(
+                            approvalContext.input.runtimePolicy,
+                            nativeParams.toolCall.rawInput,
+                          )
+                        : {},
                     ),
                   };
                 }),

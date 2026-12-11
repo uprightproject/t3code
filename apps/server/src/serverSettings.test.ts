@@ -171,6 +171,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         config.settingsPath,
         `{
           "responseStreamingMode": "token",
+          "commandApprovalReview": { "modelSelection": { "instanceId": "router", "model": "old" }, "rules": ["Allow git status"] },
           "enableAgentBrowserAccess": false,
           "projectSettingsOverrides": {
             "legacy": { "responseStreamingMode": "token", "defaultAutoPull": true },
@@ -182,6 +183,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const settings = yield* service.getSettings;
       assert.equal(settings.responseStreamingMode, "paragraph");
+      assert.isNull(settings.commandApprovalReview);
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.deepEqual(settings.projectSettingsOverrides, {
         [ProjectId.make("legacy")]: { responseStreamingMode: "paragraph", defaultAutoPull: true },

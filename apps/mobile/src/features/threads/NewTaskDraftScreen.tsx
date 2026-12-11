@@ -1,3 +1,12 @@
+import { serverEnvironment } from "../../state/server";
+import { Button } from "../../components/ui/Button";
+import {
+  createRoutingRequest,
+  routingAttributeRows,
+  routingPicks,
+  modelKey,
+  routingCopy,
+} from "@t3tools/client-runtime/model-routing";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -29,7 +38,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -173,6 +182,16 @@ export function NewTaskDraftScreen(props: {
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
+  const routing = useMemo(() => createRoutingRequest(flow.draftKey), [flow.draftKey]);
+  const routingPhase = useSyncExternalStore(routing.subscribe, routing.read);
+  const routingPreview = routing.preview();
+  const [expandedRouting, setExpandedRouting] = useState<typeof routingPreview | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an outstanding decision when the draft closes or changes
+  useEffect(() => () => routing.reset(), [routing]);
+  const routingModelKey = flow.selectedModelKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a pending suggestion when the user selects another model
+  useEffect(() => routing.setSelectedModel(routingModelKey), [routing, routingModelKey]);
+  const suggestModel = useAtomCommand(serverEnvironment.suggestModel);
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
@@ -628,6 +647,54 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
     const draft = getComposerDraftSnapshot(draftKey);
+    if (
+      canOperate &&
+      selectedEnvironmentServerConfig?.settings?.modelRouting &&
+      routing.read() !== "manual"
+    ) {
+      const initial = draft.text;
+      const fail = (reason: string) => Dialog.alert(m(routingCopy.title), reason);
+      if (!initial.trim()) {
+        fail(m(routingCopy.enterPrompt));
+        return null;
+      }
+      void routing.request(async (signal) => {
+        const result = await suggestModel(
+          {
+            environmentId: selectedProject.environmentId,
+            input: {
+              prompt: initial,
+              ...(selectedProject.id ? { projectId: selectedProject.id } : {}),
+            },
+          },
+          { signal },
+        );
+        if (signal.aborted || getComposerDraftSnapshot(draftKey).text !== initial) return;
+        if (result._tag !== "Success") {
+          fail(m(routingCopy.failed));
+          return;
+        }
+        if (result.value.status === "unavailable") {
+          fail(result.value.reason);
+          return;
+        }
+        const choice = result.value.selection;
+        if (
+          !flow.modelOptions.some(
+            (option) =>
+              option.selection.instanceId === choice.instanceId &&
+              option.selection.model === choice.model,
+          ) ||
+          isModelSelectionUnavailable(selectedEnvironmentServerConfig, choice, selectedProject.id)
+        ) {
+          fail(m(routingCopy.failed));
+          return;
+        }
+        flow.setSelectedModelKey(choice.instanceId + ":" + choice.model);
+        routing.accept(initial, choice, result.value.attributes, result.value.alternatives);
+      });
+      return null;
+    }
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
     const modelSelection =
       resolveSelectableModelSelection(
@@ -1002,6 +1069,68 @@ export function NewTaskDraftScreen(props: {
 
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
+      {routingPreview &&
+        routingPreview.prompt ===
+          (flow.draftKey && getComposerDraftSnapshot(flow.draftKey).text) && (
+          <View className="gap-1 px-2">
+            <View className="flex-row flex-wrap gap-1">
+              {routingPicks(routingPreview, selectedEnvironmentServerConfig?.providers ?? []).map(
+                ({ selection, label }, index) => {
+                  const selected =
+                    selection.instanceId === flow.selectedModel?.instanceId &&
+                    selection.model === flow.selectedModel?.model;
+                  return (
+                    <Button
+                      key={modelKey(selection)}
+                      size="compact"
+                      label={
+                        (index === 0 ? m(routingCopy.recommended) + " · " : "") +
+                        (selected ? "✓ " : "") +
+                        label
+                      }
+                      tone={selected ? "primary" : "secondary"}
+                      disabled={isModelSelectionUnavailable(
+                        selectedEnvironmentServerConfig,
+                        selection,
+                        selectedProject?.id ?? null,
+                      )}
+                      onPress={() =>
+                        flow.setSelectedModelKey(selection.instanceId + ":" + selection.model)
+                      }
+                    />
+                  );
+                },
+              )}
+            </View>
+            <Button
+              size="compact"
+              tone="text"
+              label={m(routingCopy.details) + " · " + routingPreview.attributes.category}
+              onPress={() =>
+                setExpandedRouting(expandedRouting === routingPreview ? null : routingPreview)
+              }
+            />
+            {expandedRouting === routingPreview &&
+              routingAttributeRows(routingPreview.attributes).map((row) => (
+                <Text key={row.label}>
+                  {m(row.label)} · {row.value}
+                </Text>
+              ))}
+          </View>
+        )}
+      {canOperate && selectedEnvironmentServerConfig?.settings?.modelRouting && (
+        <Button
+          label={m(
+            routingPhase === "manual"
+              ? routingCopy.title
+              : routingPhase === "pending"
+                ? routingCopy.pending
+                : routingCopy.armed,
+          )}
+          tone={routingPhase === "manual" ? "secondary" : "primary"}
+          onPress={routing.toggle}
+        />
+      )}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

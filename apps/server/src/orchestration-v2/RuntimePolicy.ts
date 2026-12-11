@@ -1,5 +1,6 @@
 import {
   isRuntimeModeAbove,
+  linkOriginIsFenced,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
   OrchestrationV2AppThread,
@@ -142,7 +143,8 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = settings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -190,7 +192,16 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const reviewEnabled =
+          input.thread.runtimeMode === "auto" &&
+          input.thread.interactionMode === "default" &&
+          !(input.thread.linkOrigin && linkOriginIsFenced(input.thread.linkOrigin)) &&
+          (yield* settings.getSettings.pipe(
+            Effect.map((s) => s.commandApprovalReview != null),
+            Effect.orElseSucceed(() => false),
+          ));
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...(reviewEnabled ? { sharedCommandReview: true } : {}),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

@@ -15,7 +15,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import { linkOriginIsFenced, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -449,6 +449,18 @@ export interface OrchestratorV2DispatchResult {
   /** The command id was already accepted; analytics skip it. */
   readonly replayed?: true;
 }
+
+/** Carries a model decision to the serialized response handler without exposing it as client input. */
+export const CommandReviewDecision = Context.Reference<
+  | {
+      readonly command: string;
+      readonly sessionId: ProviderSessionId;
+      readonly projectId: ProjectId;
+      readonly worktreePath: string | null;
+      readonly stillConfigured: Effect.Effect<boolean>;
+    }
+  | undefined
+>("t3/orchestration-v2/CommandReviewDecision", { defaultValue: () => undefined });
 
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
@@ -12604,6 +12616,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Runtime request ${command.requestId} is ${runtimeRequest.status}.`,
         });
+      }
+      const review = yield* CommandReviewDecision;
+      if (review !== undefined) {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (
+          thread.runtimeMode !== "auto" ||
+          thread.interactionMode !== "default" ||
+          (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) ||
+          runtimeRequest.kind !== "command" ||
+          runtimeRequest.reviewableCommand !== review.command ||
+          thread.projectId !== review.projectId ||
+          thread.worktreePath !== review.worktreePath ||
+          runtimeRequest.responseCapability.type !== "live" ||
+          runtimeRequest.responseCapability.providerSessionId !== review.sessionId ||
+          !(yield* review.stillConfigured) ||
+          command.decision !== "accept"
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The command no longer matches the reviewed action.",
+          });
+        }
       }
       if (runtimeRequest.responseCapability.type === "not_resumable") {
         return yield* new OrchestratorDispatchError({

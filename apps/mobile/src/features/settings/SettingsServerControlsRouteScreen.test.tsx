@@ -51,8 +51,11 @@ vi.mock("./components/SourceControlProvidersSection", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+vi.mock("./ModelRoutingSettings", () => ({ ModelRoutingSettings: () => null }));
+vi.mock("./CommandApprovalSettings", () => ({ CommandApprovalSettings: () => null }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
   useEnvironmentsWithScope: () =>
     new Set(
       mocks.targets

@@ -1,7 +1,12 @@
+import { approvalCopy } from "@t3tools/client-runtime/command-approval-settings";
+import { ModelRoutingSettings } from "./ModelRoutingSettings.tsx";
+import { CommandApprovalSettings } from "./CommandApprovalSettings.tsx";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  requiredScopesForServerSettingsPatch,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -25,7 +30,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  serverEnvironment,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -455,6 +464,10 @@ export function ServerSettingsScreen() {
 
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const reference = displayTargets[0] ?? null;
+  const canManageReviewer = useEnvironmentScope(
+    reference?.environment.environmentId ?? null,
+    AuthProvidersManageScope,
+  );
   const canWrite =
     targets.length > 0 &&
     targets.every((target) =>
@@ -511,7 +524,9 @@ export function ServerSettingsScreen() {
     if (
       targets.length === 0 ||
       !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+        requiredScopesForServerSettingsPatch(patch).every((scope) =>
+          readEnvironmentScope(target.environment.environmentId, scope),
+        ),
       )
     ) {
       return;
@@ -707,6 +722,35 @@ export function ServerSettingsScreen() {
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
+            {!projectSelected &&
+              (targets.length === 1 ? (
+                <>
+                  <ModelRoutingSettings
+                    environmentId={reference.environment.environmentId}
+                    key={JSON.stringify([targetsKey, reference.settings.modelRouting])}
+                    saved={reference.settings.modelRouting}
+                    disabled={
+                      !canManageReviewer ||
+                      pendingWrites > 0 ||
+                      managed("modelRouting") !== undefined
+                    }
+                    onSave={(modelRouting) => write({ modelRouting })}
+                  />
+                  <CommandApprovalSettings
+                    environmentId={reference.environment.environmentId}
+                    key={JSON.stringify([targetsKey, reference.settings.commandApprovalReview])}
+                    saved={reference.settings.commandApprovalReview}
+                    disabled={
+                      !canManageReviewer ||
+                      pendingWrites > 0 ||
+                      managed("commandApprovalReview") !== undefined
+                    }
+                    onSave={(commandApprovalReview) => write({ commandApprovalReview })}
+                  />
+                </>
+              ) : (
+                <Note>{m(approvalCopy.scope)}</Note>
+              ))}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(

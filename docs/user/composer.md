@@ -215,3 +215,9 @@ Following an agent's file link to a file outside the workspace opens it read-onl
 ## HTML and PDF files in the file viewer
 
 On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.
+
+## Suggest a model for a new chat
+
+In **Settings → Threads → Auto-suggest**, select Eevo or Jev, choose at least two candidate models, and describe when to use each one. For example, “Use the fast model for straightforward edits. Use the reasoning model when a mistake could affect customer data.” Under **Edit criteria**, you can change the assessment questions, the task categories, and the specific tools the router evaluates. The server needs `EEVO_API_KEY` for Eevo or `TYPESAFE_API_KEY` for Jev.
+
+In a new chat, select **Auto-suggest**, enter your first prompt, and press **Send** to request a suggestion. The decision provider receives your prompt text and assesses its category, difficulty, stakes, tool requirements, long-context needs, and whether doing the work will involve processing personal data. A second call uses those attributes, your prompt, and your rules to choose an available candidate. The composer shows the recommended model and up to three alternatives. Select a suggestion or use the regular model picker. Expand **Task details** for the assessment, including the likelihood of needing each tool. Press **Send** when you are ready to start the chat.

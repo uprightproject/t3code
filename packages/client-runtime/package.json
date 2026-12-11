@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./model-routing": "./src/modelRouting.ts",
+    "./command-approval-settings": "./src/commandApprovalSettings.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",

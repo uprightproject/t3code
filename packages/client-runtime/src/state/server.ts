@@ -2637,6 +2637,10 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    suggestModel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:suggest-model",
+      tag: WS_METHODS.serverSuggestModel,
+    }),
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,

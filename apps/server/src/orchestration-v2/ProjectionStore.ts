@@ -58,6 +58,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   GuestShareId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -2051,6 +2052,16 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
+function shellSession(
+  thread: OrchestrationV2ThreadProjection["thread"],
+  providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+) {
+  const sessionId = providerThreads.find(
+    (entry) => entry.id === thread.activeProviderThreadId,
+  )?.providerSessionId;
+  return sessionId ? { activeProviderSessionId: sessionId } : {};
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2175,6 +2186,7 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     lineage: projection.thread.lineage,
+    ...shellSession(projection.thread, projection.providerThreads),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2341,6 +2353,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly activeProviderSessionId?: ProviderSessionId;
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
@@ -2511,6 +2524,9 @@ function shellFromState(input: {
       ? {}
       : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
     lineage: input.state.thread.lineage,
+    ...(input.state.activeProviderSessionId
+      ? { activeProviderSessionId: input.state.activeProviderSessionId }
+      : {}),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -11402,6 +11418,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         return {
           thread,
+          ...shellSession(thread, providerThreads),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,

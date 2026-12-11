@@ -616,10 +616,19 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
+  // The earlier text-generator review cannot authorize a decision provider to receive commands.
+  const value = Exit.isSuccess(parsed) ? parsed.value : undefined;
+  const migrated =
+    Predicate.isObject(value) &&
+    Predicate.isObject(value.commandApprovalReview) &&
+    !("provider" in value.commandApprovalReview) &&
+    "modelSelection" in value.commandApprovalReview
+      ? { ...value, commandApprovalReview: null }
+      : value;
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(migrated))),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)

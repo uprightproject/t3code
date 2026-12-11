@@ -1,3 +1,12 @@
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  createRoutingRequest,
+  routingAttributeRows,
+  routingPicks,
+  modelKey,
+  routingCopy,
+} from "@t3tools/client-runtime/model-routing";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -87,6 +96,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  Fragment,
+  useSyncExternalStore,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { flushSync } from "react-dom";
@@ -726,6 +737,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const [routing, setRouting] = useState(() => createRoutingRequest(composerDraftTargetKey));
+  if (routing.owner !== composerDraftTargetKey)
+    setRouting(createRoutingRequest(composerDraftTargetKey));
+  const canSuggestModel =
+    (routeKind === "draft" || (activeThread !== undefined && !threadHasStarted(activeThread))) &&
+    multipleModelSelections === null &&
+    canOperateThread &&
+    Boolean(settings.modelRouting);
+  const routingPhase = useSyncExternalStore(routing.subscribe, routing.read);
+  const routingPreview = routing.preview();
+  const picks = routingPreview ? routingPicks(routingPreview, providerStatuses) : [];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an outstanding decision when the draft closes or changes
+  useEffect(() => () => routing.reset(), [routing]);
+  const suggestModel = useAtomCommand(serverEnvironment.suggestModel);
   const {
     heldRequestIds,
     onDraftChange: onTypingGuardDraftChange,
@@ -1182,6 +1207,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const routingModelKey = JSON.stringify([selectedInstanceId, selectedModel]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a pending suggestion when the user selects another model
+  useEffect(() => routing.setSelectedModel(routingModelKey), [routing, routingModelKey]);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -2500,6 +2528,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return;
         }
         if (
+          routing.read() !== "manual" ||
           !capturedDetachedSend ||
           !capturedSendContext ||
           pendingDraftWork.has(queuedOwnerKey) ||
@@ -2592,6 +2621,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    if (canSuggestModel && routing.read() !== "manual") {
+      event?.preventDefault();
+      const initial = promptRef.current;
+      const fail = (reason: string) =>
+        toastManager.add({ type: "error", title: m(routingCopy.title), description: reason });
+      if (!initial.trim()) {
+        fail(m(routingCopy.enterPrompt));
+        return false;
+      }
+      void routing.request(async (signal) => {
+        const result = await suggestModel(
+          {
+            environmentId,
+            input: { prompt: initial, ...(activeProjectId ? { projectId: activeProjectId } : {}) },
+          },
+          { signal },
+        );
+        if (signal.aborted || promptRef.current !== initial) return;
+        if (result._tag !== "Success") {
+          fail(m(routingCopy.failed));
+          return;
+        }
+        if (result.value.status === "unavailable") {
+          fail(result.value.reason);
+          return;
+        }
+        const choice = result.value.selection;
+        const reason = getModelDisabledReason(choice.instanceId, choice.model);
+        if (reason) {
+          fail(reason);
+          return;
+        }
+        onProviderModelSelect(choice.instanceId, choice.model);
+        routing.accept(initial, choice, result.value.attributes, result.value.alternatives);
+      });
+      return false;
     }
     const submission = submitComposerDraft({
       prompt: promptRef.current,
@@ -2919,6 +2985,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+      {canSuggestModel && (
+        <Button
+          size="xs"
+          variant={routingPhase === "manual" ? "outline" : "secondary"}
+          aria-pressed={routingPhase !== "manual"}
+          onClick={routing.toggle}
+        >
+          {m(
+            routingPhase === "pending"
+              ? routingCopy.pending
+              : routingPhase === "armed"
+                ? routingCopy.armed
+                : routingCopy.title,
+          )}
+        </Button>
+      )}
       <ComposerControlsBar
         environmentId={environmentId}
         workspaceCwd={gitCwd}
@@ -4604,6 +4686,77 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {canSuggestModel && routingPreview && routingPreview.prompt === prompt && (
+              <section
+                aria-label={m(routingCopy.recommended)}
+                className="mx-3 mb-2 grid gap-1.5 border-l-2 border-primary/40 pl-3 text-xs"
+              >
+                <div className="grid grid-cols-[auto_1fr] items-start gap-x-2 gap-y-0.5">
+                  {[routingCopy.recommended, routingCopy.alternatives].map((heading, index) => {
+                    const group = index === 0 ? picks.slice(0, 1) : picks.slice(1);
+                    if (!group.length) return null;
+                    return (
+                      <Fragment key={heading}>
+                        <span className="py-1 text-muted-foreground">{m(heading)}</span>
+                        <div className="flex flex-wrap gap-1">
+                          {group.map(({ selection, label, provider }) => {
+                            const selected =
+                              selection.instanceId === selectedInstanceId &&
+                              selection.model === selectedModel;
+                            return (
+                              <Button
+                                key={modelKey(selection)}
+                                size="xs"
+                                variant={selected ? "secondary" : "ghost"}
+                                aria-pressed={selected}
+                                title={provider + " / " + selection.model}
+                                disabled={Boolean(
+                                  getModelDisabledReason(selection.instanceId, selection.model),
+                                )}
+                                onClick={() =>
+                                  onProviderModelSelect(selection.instanceId, selection.model)
+                                }
+                              >
+                                {selected && <span aria-hidden>✓</span>}
+                                {label}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      </Fragment>
+                    );
+                  })}
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <details className="min-w-0">
+                    <summary className="cursor-pointer text-muted-foreground">
+                      {m(routingCopy.details)} · {routingPreview.attributes.category}
+                    </summary>
+                    <dl className="mt-1 grid gap-1">
+                      {routingAttributeRows(routingPreview.attributes).map((row) => (
+                        <div key={row.label} className="flex gap-2">
+                          <dt className="shrink-0 text-muted-foreground">{m(row.label)}</dt>
+                          <dd>{row.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() =>
+                      void navigate({
+                        to: "/settings/threads",
+                        search: { machine: environmentId },
+                        hash: "model-routing-criteria",
+                      })
+                    }
+                  >
+                    {m(routingCopy.editCriteria)}
+                  </Button>
+                </div>
+              </section>
+            )}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />

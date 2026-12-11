@@ -64,6 +64,7 @@ export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeW
 
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
+  sharedCommandReview: Schema.optionalKey(Schema.Boolean),
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
@@ -76,6 +77,21 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
+
+export function commandApprovalReviewFields(
+  policy: ProviderAdapterV2RuntimePolicy,
+  action: unknown,
+): { readonly reviewableCommand?: string } {
+  if (
+    !policy.sharedCommandReview ||
+    policy.interactionMode !== "default" ||
+    policy.approvalPolicy !== undefined ||
+    policy.sandboxPolicy !== undefined
+  )
+    return {};
+  const reviewableCommand = JSON.stringify({ workspace: policy.cwd, action });
+  return reviewableCommand.length <= 16_384 ? { reviewableCommand } : {};
+}
 
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,

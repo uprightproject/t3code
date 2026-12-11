@@ -240,7 +240,7 @@ interface TurnOwner {
   readonly runOrdinal: number;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd">;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }
 
 interface ActiveTurn {
@@ -2708,6 +2708,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               OrchestrationV2TurnItem,
               { type: "approval_request" }
             >["requestKind"];
+            readonly reviewableCommand?: string;
             readonly prompt: string;
             readonly options: Extract<
               OrchestrationV2TurnItem,
@@ -2736,6 +2737,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         providerTurnId: turn.providerTurn.id,
         nativeRequestRef: ref(native.id),
         kind: body.type === "approval_request" ? body.requestKind : "user_input",
+        ...(body.type === "approval_request" && body.reviewableCommand !== undefined
+          ? { reviewableCommand: body.reviewableCommand }
+          : {}),
         status: "pending",
         responseCapability: { type: "live", providerSessionId: input.providerSessionId },
         createdAt: now,
@@ -2815,8 +2819,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
+      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
+      const toolName = tool?.name;
       const save = data.save ?? [];
       yield* showRequest(
         data.sessionID,
@@ -2824,6 +2828,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         {
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
+          ...(turn &&
+          tool?.name === "shell" &&
+          data.action === "shell" &&
+          stringField(tool.input, "command")
+            ? ProviderAdapter.commandApprovalReviewFields(turn.input.runtimePolicy, {
+                input: tool.input,
+                resources: data.resources,
+              })
+            : {}),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
             { decision: "cancel", label: "Cancel" },

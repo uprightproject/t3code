@@ -70,6 +70,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   lineage: "derived",
   forkedFrom: "null",
   activeProviderThreadId: "null",
+  activeProviderSessionId: "keep",
   historyOrigin: "keep",
   linkOrigin: "keep",
   delegatedFrom: "keep",

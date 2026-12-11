@@ -2205,6 +2205,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             providerTurnId: turn.providerTurnId,
             nativeRequestRef: providerRef(nativeRequestId),
             kind: requestKind,
+            ...(request.type === "permission" &&
+            request.value.permission === "bash" &&
+            typeof request.value.metadata.command === "string" &&
+            request.value.metadata.command.trim()
+              ? ProviderAdapter.commandApprovalReviewFields(turn.runtimePolicy, {
+                  metadata: request.value.metadata,
+                  patterns: request.value.patterns,
+                })
+              : {}),
             status: "pending",
             responseCapability: {
               type: "live",

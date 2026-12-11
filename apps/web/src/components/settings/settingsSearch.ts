@@ -354,6 +354,22 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "model-routing",
+    title: msg("Auto-suggest"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["Eevo Jev", msg("Routing rules"), msg("Candidate models")],
+    environmentOnly: true,
+  },
+  {
+    id: "command-approval-rules",
+    title: msg("Command approval rules"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["Eevo Jev", msg("Decision provider"), msg("Add allow rule")],
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

@@ -49,6 +49,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -56,6 +57,7 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
+  NonBlankString,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -438,6 +440,7 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
   StorageCleanupReport,
@@ -673,6 +676,7 @@ export const WS_METHODS = {
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
+  serverSuggestModel: "server.suggestModel",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
@@ -1285,6 +1289,35 @@ const WsServerRetryResourceTelemetryRpc = Rpc.make(WS_METHODS.serverRetryResourc
   error: EnvironmentAuthorizationError,
 });
 
+const routingProbability = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+export const RoutingAssessment = Schema.Struct({
+  category: Schema.String,
+  difficulty: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 4 })),
+  stakes: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
+  needs_tools: routingProbability,
+  tools: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, probability: routingProbability })),
+  ),
+  needs_long_context: routingProbability,
+  personal_data: routingProbability,
+});
+export type RoutingAssessment = typeof RoutingAssessment.Type;
+const WsServerSuggestModelRpc = Rpc.make(WS_METHODS.serverSuggestModel, {
+  payload: Schema.Struct({
+    prompt: NonBlankString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+    projectId: Schema.optionalKey(ProjectId),
+  }),
+  success: Schema.Union([
+    Schema.Struct({
+      status: Schema.Literal("suggested"),
+      selection: ModelSelection,
+      attributes: RoutingAssessment,
+      alternatives: Schema.optionalKey(Schema.Array(ModelSelection).check(Schema.isMaxLength(3))),
+    }),
+    Schema.Struct({ status: Schema.Literal("unavailable"), reason: Schema.String }),
+  ]),
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
 const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint, {
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
@@ -2770,6 +2803,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
+  WsServerSuggestModelRpc,
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
